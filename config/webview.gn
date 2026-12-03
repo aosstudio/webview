@@ -2,6 +2,7 @@ target_os = "android"
 target_cpu = "x64"
 is_debug = false
 is_component_build = false
+disable_fieldtrial_testing_config = true
 proprietary_codecs = false
 ffmpeg_branding = "Chromium"
 chrome_pgo_phase = 0
