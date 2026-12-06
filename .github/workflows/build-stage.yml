@@ -67,7 +67,9 @@ jobs:
 
       - name: Install build prerequisites
         if: steps.lookup.outputs.hit == 'false' && inputs.stage != 'toolchain'
-        run: bash ci/setup-debian.sh chromium
+        run: |
+          bash ci/setup-debian.sh chromium
+          bwrap --unshare-user --unshare-net --ro-bind / / --dev /dev --proc /proc /bin/true
 
       - name: Install toolchain build prerequisites
         if: steps.lookup.outputs.hit == 'false' && inputs.stage == 'toolchain'
