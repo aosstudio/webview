@@ -4,15 +4,17 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
 from typing import TypedDict
 
-from intake import bootstrap, extract_tar, fetch, setup
+from build_common.registry_cache import RegistryCache
+from build_common.release_cache import Asset, Receipt, ReleaseCache
+from intake import bootstrap, extract_tar, fetch, setup, stage_signing
 from plan import ROOT, SMOKE, Stage
-from release_cache import Asset, Receipt, ReleaseCache
 
 
 OUT = ROOT / "out"
@@ -20,12 +22,6 @@ INPUTS = OUT / "inputs"
 BUILD = OUT / "build"
 STATE = OUT / "hosted"
 ARCHIVES = OUT / "archives"
-APK_FILES = [
-    "apks/SystemWebView64.apk",
-    "apks/NOTICE",
-    "apks/SystemWebView64.spdx.json",
-    "apks/build-inputs.json",
-]
 
 
 class Job(TypedDict):
@@ -38,6 +34,35 @@ class Job(TypedDict):
 class Matrices(TypedDict):
     prepare: list[str]
     native: list[str]
+
+
+def branch_cache(branch: str) -> ReleaseCache:
+    stem = re.sub(r"[^a-z0-9-]", "-", branch.lower())[:33]
+    return ReleaseCache(
+        os.environ["GITHUB_REPOSITORY"],
+        branch,
+        project="WebView",
+        stem=f"debian-{stem}",
+    )
+
+
+def install_github_cli() -> None:
+    lock: dict[str, dict[str, str]] = json.loads(
+        (ROOT / "locks/inputs.json").read_text(encoding="utf-8")
+    )
+    spec = lock["github_cli"]
+    archive = fetch(ARCHIVES, spec["url"], spec["sha256"])
+    destination = STATE / "bin"
+    destination.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(archive) as bundle:
+        binary = bundle.extractfile(f"gh_{spec['version']}_linux_amd64/bin/gh")
+        if binary is None:
+            raise ValueError("The locked GitHub CLI archive has no executable")
+        with binary, (destination / "gh").open("wb") as output:
+            shutil.copyfileobj(binary, output)
+    (destination / "gh").chmod(0o755)
+    with Path(os.environ["GITHUB_PATH"]).open("a", encoding="utf-8") as paths:
+        print(destination, file=paths)
 
 
 def job_output(name: str, value: str) -> None:
@@ -124,71 +149,12 @@ def load_job() -> Job:
     return job
 
 
-def registry_digest(reference: str, auth: list[str], token: str) -> str | None:
-    result = subprocess.run(
-        ["oras", "manifest", "fetch", "--descriptor", *auth, reference],
-        input=token,
-        text=True,
-        capture_output=True,
-    )
-    if result.returncode:
-        failure = result.stderr.strip()
-        if failure.endswith(": not found"):
-            return None
-        raise RuntimeError(f"Could not look up {reference}: {failure}")
-    digest: str = json.loads(result.stdout)["digest"]
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-        raise ValueError(f"Invalid manifest digest for {reference}: {digest}")
-    return digest
-
-
-def push_cache(
-    reference: str,
-    archive: Path,
-    artifact_type: str,
-    layer_type: str,
-    auth: list[str],
-    token: str,
-) -> None:
-    if registry_digest(reference, auth, token) is not None:
-        print(f"Reuse {reference} published by another job", flush=True)
-        return
-    print(f"Publish {reference}", flush=True)
-    subprocess.run(
-        [
-            "oras",
-            "push",
-            *auth,
-            "--artifact-type",
-            artifact_type,
-            "--annotation",
-            f"org.opencontainers.image.source=https://github.com/{os.environ['GITHUB_REPOSITORY']}",
-            reference,
-            f"{archive.name}:{layer_type}",
-        ],
-        input=token,
-        text=True,
-        cwd=archive.parent,
-        check=True,
-    )
-
-
-def pull_cache(reference: str, output: Path, auth: list[str], token: str) -> None:
-    print(f"Reuse {reference}", flush=True)
-    subprocess.run(
-        ["oras", "pull", *auth, "--output", output, reference],
-        input=token,
-        text=True,
-        check=True,
-    )
-
-
 def cache_chromium(
     stage: str,
     package: str,
     source: dict[str, str],
-    auth: list[str],
-    token: str,
+    cache: RegistryCache,
+    source_url: str,
     *,
     needed: bool,
 ) -> None:
@@ -196,7 +162,7 @@ def cache_chromium(
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError(f"Invalid Chromium commit {revision}")
     reference = f"{package}:{revision}"
-    digest = registry_digest(reference, auth, token)
+    digest = cache.resolve(reference)
     if digest is None and stage != "plan":
         raise ValueError(f"Missing {reference}; the plan job fills the source cache")
 
@@ -212,17 +178,16 @@ def cache_chromium(
         with TemporaryDirectory(dir=ARCHIVES) as directory:
             artifact = Path(directory) / filename
             artifact.hardlink_to(archive)
-            push_cache(
+            cache.publish_missing(
                 reference,
-                artifact,
-                "application/vnd.aosstudio.chromium.source.v1",
-                "application/gzip",
-                auth,
-                token,
+                artifact.parent,
+                [f"{artifact.name}:application/gzip"],
+                artifact_type="application/vnd.aosstudio.chromium.source.v1",
+                source_url=source_url,
             )
     elif needed:
         with TemporaryDirectory(dir=ARCHIVES) as directory:
-            pull_cache(f"{package}@{digest}", Path(directory), auth, token)
+            cache.pull(f"{package}@{digest}", Path(directory))
             (Path(directory) / filename).replace(ARCHIVES / source["sha256"])
     else:
         print(f"Reuse {reference}@{digest}", flush=True)
@@ -256,17 +221,22 @@ def setup_cached_inputs(stage: str) -> None:
         "dependencies": json.loads(
             (ROOT / "locks/dependencies.json").read_text(encoding="utf-8")
         ),
-        **{name: lock[name] for name in ("jdk", "sdk", "ndk", "system_stubs")},
+        "jdk": lock["jdk"],
+        "ndk_media_header": {
+            name: lock["ndk"][name]
+            for name in ("media_header_url", "media_header_sha256")
+        },
     }
     tag = sha256(
         json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
-    registry = f"ghcr.io/{os.environ['GITHUB_REPOSITORY'].lower()}"
+    repo = os.environ["GITHUB_REPOSITORY"]
+    registry = f"ghcr.io/{repo.lower()}"
+    source_url = f"https://github.com/{repo}"
     package = f"{registry}-build-inputs"
-    reference = f"{package}:{tag}"
-    auth = ["--username", os.environ["GITHUB_ACTOR"], "--password-stdin"]
-    token = os.environ["GHCR_TOKEN"] + "\n"
-    digest = registry_digest(reference, auth, token)
+    reference = f"{package}:v2-{tag}"
+    cache = RegistryCache([])
+    digest = cache.resolve(reference)
     if digest is None and stage != "plan":
         raise ValueError(
             f"Missing {reference}; the plan job fills the input archive cache"
@@ -278,8 +248,8 @@ def setup_cached_inputs(stage: str) -> None:
         stage,
         f"{registry}-chromium-source",
         chromium,
-        auth,
-        token,
+        cache,
+        source_url,
         needed=needs_build or digest is None,
     )
     if digest is None:
@@ -289,7 +259,8 @@ def setup_cached_inputs(stage: str) -> None:
             seed.mkdir()
             chromium_archive = ARCHIVES / chromium["sha256"]
             (seed / chromium_archive.name).hardlink_to(chromium_archive)
-            setup(INPUTS, seed)
+            releases = work / "releases"
+            setup(INPUTS, seed, releases)
             archive = work / "build-inputs.tar"
             with tarfile.open(archive, "w") as bundle:
                 for path in sorted(seed.iterdir()):
@@ -299,21 +270,21 @@ def setup_cached_inputs(stage: str) -> None:
                     with path.open("rb") as stream:
                         entry.size = path.stat().st_size
                         bundle.addfile(entry, stream)
-            push_cache(
+            cache.publish_missing(
                 reference,
-                archive,
-                "application/vnd.aosstudio.webview.build-inputs.v1",
-                "application/vnd.oci.image.layer.v1.tar",
-                auth,
-                token,
+                archive.parent,
+                [f"{archive.name}:application/vnd.oci.image.layer.v1.tar"],
+                artifact_type="application/vnd.aosstudio.webview.build-inputs.v1",
+                source_url=source_url,
             )
     elif needs_build:
         with TemporaryDirectory(dir=ARCHIVES) as directory:
             work = Path(directory)
-            pull_cache(f"{package}@{digest}", work, auth, token)
+            cache.pull(f"{package}@{digest}", work)
             restore_input_archives(work / "build-inputs.tar", chromium["sha256"])
-        # Intake verifies each restored file by its pinned archive or tree digest.
-        setup(INPUTS, ARCHIVES)
+            (work / "build-inputs.tar").unlink()
+            # Intake verifies restored files and fetches the rolling releases directly.
+            setup(INPUTS, ARCHIVES, work / "releases")
     else:
         print(f"Reuse {reference}@{digest}", flush=True)
 
@@ -362,7 +333,8 @@ def build_environment() -> dict[str, str]:
 def build(stage: str) -> None:
     env = build_environment()
     if stage == "toolchain":
-        bootstrap(INPUTS, OUT / "bootstrap", ARCHIVES)
+        with TemporaryDirectory(dir=OUT) as directory:
+            bootstrap(INPUTS, OUT / "bootstrap", ARCHIVES, Path(directory))
         subprocess.run(
             [
                 "tar",
@@ -413,9 +385,20 @@ def build(stage: str) -> None:
     outputs = load_plan()[stage]["outputs"]
     if stage == "apk":
         subprocess.run(
-            ["bash", ROOT / "scripts/build.sh", "notices"], check=True, env=env
+            ["bash", ROOT / "scripts/build.sh", "finalize"], check=True, env=env
         )
-        outputs = APK_FILES
+        subprocess.run(
+            [
+                "bash",
+                ROOT / "scripts/package.sh",
+                "archive",
+                BUILD,
+                ROOT / "locks/inputs.json",
+                STATE / "result.tar.zst",
+            ],
+            check=True,
+        )
+        return
     elif stage == "smoke":
         outputs = list(SMOKE)
     files = STATE / "outputs.txt"
@@ -453,16 +436,20 @@ def main() -> None:
             "upload",
             "matrices",
             "verify",
+            "install-github-cli",
+            "cleanup",
         ),
     )
     parser.add_argument("stage")
     args = parser.parse_args()
     STATE.mkdir(parents=True, exist_ok=True)
     match args.action:
+        case "install-github-cli":
+            install_github_cli()
+        case "cleanup":
+            branch_cache(args.stage).cleanup()
         case "lookup" | "restore" | "upload":
-            cache = ReleaseCache(
-                os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"]
-            )
+            cache = branch_cache(os.environ["GITHUB_REF_NAME"])
             if args.action == "lookup":
                 lookup(cache, args.stage)
             elif args.action == "restore":
@@ -479,8 +466,11 @@ def main() -> None:
                 extract_tar(toolchain, INPUTS)
                 toolchain.unlink()
             setup_cached_inputs(args.stage)
+            if args.stage == "apk":
+                stage_signing(INPUTS, ARCHIVES)
         case "verify-setup":
-            setup(INPUTS, ARCHIVES, verify_only=True)
+            with TemporaryDirectory(dir=OUT) as directory:
+                setup(INPUTS, ARCHIVES, Path(directory), verify_only=True)
         case "configure":
             subprocess.run(
                 ["bash", ROOT / "scripts/build.sh", "configure"],
@@ -497,7 +487,7 @@ def main() -> None:
                     sys.executable,
                     ROOT / "scripts/verify.py",
                     "--apk",
-                    BUILD / APK_FILES[0],
+                    BUILD / "apks/SystemWebView64.apk",
                     "--sdk",
                     INPUTS / "sdk",
                 ],

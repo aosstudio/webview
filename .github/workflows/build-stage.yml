@@ -21,6 +21,15 @@ jobs:
     name: ${{ inputs.stage }}
     if: github.ref_type == 'branch' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
+    container:
+      image: docker.io/library/debian:trixie-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
+      options: >-
+        --security-opt seccomp=unconfined
+        --security-opt apparmor=unconfined
+        --security-opt systempaths=unconfined
+    defaults:
+      run:
+        shell: bash
     outputs:
       release: ${{ steps.lookup.outputs.release }}
       matrices: ${{ steps.matrices.outputs.matrices }}
@@ -28,117 +37,98 @@ jobs:
       STAGE: ${{ inputs.stage }}
       CACHE_RELEASE: ${{ inputs.release }}
       BUILD_MATRICES: ${{ inputs.matrices }}
+      PYTHONPATH: build-common/python
+      PYTHONDONTWRITEBYTECODE: '1'
     steps:
+      - name: Install checkout tools
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends ca-certificates git
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          submodules: true
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.14'
+      - name: Install Debian base and GitHub CLI
+        run: |
+          bash ci/setup-debian.sh base
+          python3 scripts/hosted.py install-github-cli "$STAGE"
 
       - name: Look up the stage output
         id: lookup
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/hosted.py lookup "$STAGE"
+        run: python3 scripts/hosted.py lookup "$STAGE"
 
-      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
-        if: inputs.stage == 'plan' || (steps.lookup.outputs.hit == 'false' && inputs.stage != 'toolchain')
-        with:
-          version: '1.4.0'
+      - uses: ./build-common/actions/setup-oras
+        if: inputs.stage == 'plan' || steps.lookup.outputs.hit == 'false'
+        continue-on-error: ${{ inputs.stage == 'toolchain' }}
 
       - name: Install build prerequisites
         if: steps.lookup.outputs.hit == 'false' && inputs.stage != 'toolchain'
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends \
-            bison bubblewrap flex gperf libasound2-dev libatk1.0-dev libdbus-1-dev \
-            libdrm-dev libgbm-dev libglib2.0-dev libnspr4-dev libnss3-dev \
-            libpango1.0-dev libudev-dev \
-            libx11-dev libxcb1-dev libxcomposite-dev libxdamage-dev libxext-dev \
-            libxfixes-dev libxkbcommon-dev libxrandr-dev ninja-build pkgconf unzip zstd
+        run: bash ci/setup-debian.sh chromium
 
       - name: Install toolchain build prerequisites
         if: steps.lookup.outputs.hit == 'false' && inputs.stage == 'toolchain'
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends \
-            clang-21 cmake g++ libzstd-dev ninja-build unzip zlib1g-dev zstd
+        run: bash ci/setup-debian.sh toolchain
 
       - name: Stage inputs and generate Ninja files
         if: inputs.stage == 'plan' || (steps.lookup.outputs.hit == 'false' && inputs.stage != 'toolchain')
         env:
-          GHCR_TOKEN: ${{ github.token }}
           STAGE_CACHE_HIT: ${{ steps.lookup.outputs.hit }}
         run: |
-          python scripts/hosted.py setup "$STAGE"
+          python3 scripts/hosted.py setup "$STAGE"
           if [[ "$STAGE_CACHE_HIT" == false ]]; then
-            python scripts/hosted.py configure "$STAGE"
+            python3 scripts/hosted.py configure "$STAGE"
           fi
 
       - name: Restore prerequisite outputs
         if: steps.lookup.outputs.hit == 'false' && inputs.stage != 'plan' && inputs.stage != 'toolchain'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/hosted.py restore "$STAGE"
+        run: python3 scripts/hosted.py restore "$STAGE"
 
       - name: Build stage
         if: steps.lookup.outputs.hit == 'false'
-        run: python scripts/hosted.py build "$STAGE"
+        run: python3 scripts/hosted.py build "$STAGE"
 
       - name: Save stage output to draft Release
         if: steps.lookup.outputs.hit == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/hosted.py upload "$STAGE"
+        run: python3 scripts/hosted.py upload "$STAGE"
 
       - name: Set compile matrices
         id: matrices
         if: inputs.stage == 'plan'
-        run: python scripts/hosted.py matrices "$STAGE"
+        run: python3 scripts/hosted.py matrices "$STAGE"
 
       - name: Restore APK candidate for verification
         if: steps.lookup.outputs.hit == 'true' && inputs.stage == 'apk'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/hosted.py restore "$STAGE"
+        run: python3 scripts/hosted.py restore "$STAGE"
 
       - name: Set up verification tools on a cache hit
         if: steps.lookup.outputs.hit == 'true' && inputs.stage == 'apk'
-        run: python scripts/hosted.py verify-setup "$STAGE"
+        run: python3 scripts/hosted.py verify-setup "$STAGE"
 
       - name: Verify the APK candidate
         if: inputs.stage == 'apk'
-        run: python scripts/hosted.py verify "$STAGE"
+        run: python3 scripts/hosted.py verify "$STAGE"
 
-      - name: Publish nightly release
+      - name: Prepare Nightly asset
+        id: nightly
         if: inputs.stage == 'apk' && github.ref == 'refs/heads/main'
-        shell: bash
+        run: |
+          make archive
+          printf 'asset=%s\n' out/aosstudio-webview-x86_64.tar.zst >> "$GITHUB_OUTPUT"
+
+      - name: Publish Nightly release
+        if: inputs.stage == 'apk' && github.ref == 'refs/heads/main'
+        uses: aosstudio/build-common/actions/publish-nightly@ab761ec845b8f3f53558e25462e55ee77c2f4505
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          asset=out/hosted/aosstudio-webview-x86_64.tar.zst
-          test -s out/hosted/result.tar.zst
-          mv -- out/hosted/result.tar.zst "$asset"
-
-          tag=latest
-          ref=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" \
-            --jq '.[] | select(.ref == "refs/tags/latest") | .ref')
-          if [[ -n "$ref" ]]; then
-            gh api --silent --method PATCH "repos/$GH_REPO/git/refs/tags/$tag" \
-              -f "sha=$GITHUB_SHA" -F force=true
-          else
-            gh api --silent --method POST "repos/$GH_REPO/git/refs" \
-              -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA"
-          fi
-
-          if gh release view "$tag" > /dev/null 2>&1; then
-            gh release upload "$tag" "$asset" --clobber
-            gh release edit "$tag" --draft=false --prerelease --latest=false \
-              --title 'Nightly build' --notes ''
-          else
-            gh release create "$tag" "$asset" --verify-tag --prerelease --latest=false \
-              --title 'Nightly build' --notes ''
-          fi
+        with:
+          assets: ${{ steps.nightly.outputs.asset }}

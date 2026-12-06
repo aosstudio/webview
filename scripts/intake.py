@@ -3,15 +3,17 @@ from concurrent.futures import ThreadPoolExecutor
 import base64
 from hashlib import file_digest, sha256
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tarfile
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import TemporaryDirectory
 from typing import NotRequired, TypedDict
 
+from build_common.fetch import fetch_verified
 from plan import ROOT
 
 
@@ -67,46 +69,19 @@ def fetch(
 ) -> Path:
     if not url.startswith("https://") or not re.fullmatch(r"[0-9a-f]+", digest):
         raise ValueError(f"Invalid locked input for {url}")
-    cache.mkdir(parents=True, exist_ok=True)
     path = cache / digest
-
-    def verify(candidate: Path) -> None:
-        with candidate.open("rb") as stream:
-            if file_digest(stream, algorithm).hexdigest() == digest:
-                return
-        if tree_digest is None or tree_sha256(candidate) != tree_digest:
-            raise ValueError(f"Digest mismatch for {url}")
-
-    if path.exists():
-        verify(path)
+    if algorithm == "sha256" and tree_digest is None:
+        fetch_verified(path, url, digest)
         return path
-    with NamedTemporaryFile(dir=cache, delete=False) as scratch:
-        temporary = Path(scratch.name)
-    try:
-        subprocess.run(
-            [
-                "curl",
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--location",
-                "--retry",
-                "3",
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "--output",
-                temporary,
-                "--",
-                url,
-            ],
-            check=True,
-        )
-        verify(temporary)
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
+
+    def checksum(candidate: Path) -> str:
+        with candidate.open("rb") as stream:
+            actual = file_digest(stream, algorithm).hexdigest()
+        if tree_digest is None:
+            return actual
+        return tree_digest if actual == digest else tree_sha256(candidate)
+
+    fetch_verified(path, url, tree_digest or digest, checksum=checksum)
     return path
 
 
@@ -217,7 +192,7 @@ def stage_node(source: Path, cache: Path, allowed: list[str]) -> None:
 def install_sdk(output: Path, cache: Path, lock: dict[str, str]) -> None:
     version, tools_version = lock["platform"], lock["build_tools"]
     platform = f"feed/aosstudio-sdk-platform-{version}.zip"
-    tools = f"feed/aosstudio-build-tools-{tools_version}-linux-x86_64.zip"
+    tools = f"feed/aosstudio-build-tools-{tools_version}-x86_64-linux-gnu.zip"
     bundle = fetch(cache, lock["url"], lock["sha256"])
     with TemporaryDirectory(dir=output.parent) as scratch:
         temp = Path(scratch)
@@ -247,7 +222,18 @@ def install_ndk(output: Path, cache: Path, lock: dict[str, str]) -> Path:
     return output / f"ndk-{lock['version']}"
 
 
-def bootstrap(output: Path, work: Path, cache: Path) -> None:
+def stage_signing(output: Path, cache: Path) -> None:
+    signing: dict[str, str] = json.loads(
+        (ROOT / "locks/inputs.json").read_text(encoding="utf-8")
+    )["signing"]
+    destination = output / "signing"
+    destination.mkdir(parents=True, exist_ok=True)
+    for key, name in (("key", "testkey.pk8"), ("certificate", "testkey.x509.pem")):
+        archive = fetch(cache, signing[f"{key}_url"], signing[f"{key}_sha256"])
+        shutil.copyfile(archive, destination / name)
+
+
+def bootstrap(output: Path, work: Path, cache: Path, releases: Path) -> None:
     lock: dict[str, dict[str, str]] = json.loads(
         (ROOT / "locks/inputs.json").read_text(encoding="utf-8")
     )
@@ -258,9 +244,16 @@ def bootstrap(output: Path, work: Path, cache: Path) -> None:
     }
     sources = work / "source"
     stage_archives(sources, cache, recipes)
-    ndk = install_ndk(work, cache, lock["ndk"])
+    ndk = install_ndk(work, releases, lock["ndk"])
     subprocess.run(
-        ["bash", ROOT / "scripts/bootstrap.sh", sources, work, output, ndk], check=True
+        ["bash", ROOT / "scripts/bootstrap.sh", sources, work, output, ndk],
+        check=True,
+        env=os.environ
+        | {
+            "SOURCE_DATE_EPOCH": lock["chromium"]["timestamp"],
+            "LC_ALL": "C",
+            "TZ": "UTC",
+        },
     )
 
 
@@ -319,7 +312,9 @@ def stage_source_metadata(
             (source / "gpu/webgpu/DAWN_VERSION").write_text(commit, encoding="utf-8")
 
 
-def setup(output: Path, cache: Path, verify_only: bool = False) -> None:
+def setup(
+    output: Path, cache: Path, releases: Path, *, verify_only: bool = False
+) -> None:
     lock: dict[str, dict[str, str]] = json.loads(
         (ROOT / "locks/inputs.json").read_text(encoding="utf-8")
     )
@@ -327,21 +322,18 @@ def setup(output: Path, cache: Path, verify_only: bool = False) -> None:
         (ROOT / "locks/dependencies.json").read_text(encoding="utf-8")
     )
     recipes = {"jdk": source_archive(lock["jdk"], strip=1)}
-    install_sdk(output, cache, lock["sdk"])
+    install_sdk(output, releases, lock["sdk"])
     if verify_only:
         stage_archives(output, cache, recipes)
         return
     recipes.update(dependencies["archives"])
     recipes["chromium"] = source_archive(lock["chromium"])
-    recipes["chromium/third_party/android_system_sdk/cipd/android_system.jar"] = (
-        Archive(
-            url=lock["system_stubs"]["url"],
-            sha256=lock["system_stubs"]["sha256"],
-            kind="file",
-        )
-    )
     stage_archives(output, cache, recipes)
     source = output / "chromium"
+    stubs = lock["system_stubs"]
+    stubs_jar = source / "third_party/android_system_sdk/cipd/android_system.jar"
+    stubs_jar.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(fetch(releases, stubs["url"], stubs["sha256"]), stubs_jar)
     stage_node(source, cache, dependencies["node_packages"])
     launcher = output / "jdk/bin/java"
     launcher.rename(launcher.with_suffix(".chromium"))
@@ -350,7 +342,7 @@ def setup(output: Path, cache: Path, verify_only: bool = False) -> None:
         encoding="utf-8",
     )
     launcher.chmod(0o755)
-    ndk = install_ndk(output, cache, lock["ndk"])
+    ndk = install_ndk(output, releases, lock["ndk"])
     ndk_link = source / "third_party/android_toolchain/ndk"
     ndk_link.symlink_to(ndk, target_is_directory=True)
     ndk_sysroot = ndk / "toolchains/llvm/prebuilt/linux-x86_64/sysroot"
@@ -393,8 +385,12 @@ def main() -> None:
     if any(output.iterdir()):
         raise ValueError(f"Use an empty input directory: {output}")
     cache = args.archives.resolve()
-    bootstrap(output, output.parent / "bootstrap", cache)
-    setup(output, cache)
+    cache.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=cache) as directory:
+        releases = Path(directory)
+        bootstrap(output, output.parent / "bootstrap", cache, releases)
+        setup(output, cache, releases)
+    stage_signing(output, cache)
 
 
 if __name__ == "__main__":
