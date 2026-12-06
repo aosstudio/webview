@@ -16,8 +16,8 @@ case "$1" in
         ;;
     chromium)
         apt-get install --yes --no-install-recommends \
-            bison bubblewrap flex gperf libasound2-dev libatk1.0-dev libdbus-1-dev \
-            libdrm-dev libgbm-dev libglib2.0-dev libnspr4-dev libnss3-dev \
+            bison bubblewrap flex gperf libasound2-dev libatk1.0-dev libc6-dev libdbus-1-dev \
+            libdrm-dev libgbm-dev libgcc-14-dev libglib2.0-dev libnspr4-dev libnss3-dev \
             libpango1.0-dev libudev-dev libx11-dev libxcb1-dev libxcomposite-dev \
             libxdamage-dev libxext-dev libxfixes-dev libxkbcommon-dev libxrandr-dev \
             ninja-build pkgconf

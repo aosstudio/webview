@@ -52,6 +52,9 @@ sandbox=(bwrap --unshare-user --unshare-net --die-with-parent --ro-bind / / --de
     --setenv TMPDIR "$output/tmp" --setenv PYTHONDONTWRITEBYTECODE 1)
 
 configure() {
+    # Check the host startup objects and libraries before planning or compiling.
+    printf 'int main() { return 0; }\n' | "${sandbox[@]}" "$clang/bin/clang++" \
+        -fPIE -pie -nostdlib++ -fuse-ld=lld -x c++ - -o /dev/null
     cat "$repo/config/webview.gn" >"$build/args.gn"
     {
         printf 'clang_base_path = "%s"\n' "$clang"
