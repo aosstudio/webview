@@ -437,7 +437,6 @@ def main() -> None:
             "matrices",
             "verify",
             "install-github-cli",
-            "cleanup",
         ),
     )
     parser.add_argument("stage")
@@ -446,8 +445,6 @@ def main() -> None:
     match args.action:
         case "install-github-cli":
             install_github_cli()
-        case "cleanup":
-            branch_cache(args.stage).cleanup()
         case "lookup" | "restore" | "upload":
             cache = branch_cache(os.environ["GITHUB_REF_NAME"])
             if args.action == "lookup":

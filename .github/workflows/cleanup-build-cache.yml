@@ -5,27 +5,10 @@ on: delete
 permissions:
   contents: write
 
-concurrency:
-  group: webview-build-${{ github.event.ref }}
-  cancel-in-progress: false
-
 jobs:
   cleanup:
-    if: github.event.ref_type == 'branch'
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          submodules: true
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.14'
-
-      - name: Remove draft Release for deleted branch
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DELETED_BRANCH: ${{ github.event.ref }}
-          PYTHONPATH: build-common/python
-        run: python -B scripts/hosted.py cleanup "$DELETED_BRANCH"
+    uses: aosstudio/build-common/.github/workflows/cleanup-build-cache.yml@0915be3cbb5d35309fa539784423f44b7eb3feb1
+    with:
+      project: WebView
+      stem-prefix: debian
+      concurrency-group: webview-build-${{ github.event.ref }}

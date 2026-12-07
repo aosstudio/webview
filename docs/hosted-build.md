@@ -55,7 +55,7 @@ Each job reuses its complete asset if present and builds it on a miss. Before ex
 
 To force a rebuild, delete the job's asset in the draft Release, or delete its manifest for a multipart asset. Delete each downstream asset that also needs rebuilding. Other stages keep using their existing assets, including when the commit or an upstream asset changes.
 
-Put a cleanup workflow on the default branch. On GitHub's `delete` event, use `github.event.ref` and handle branch deletions only. Serialize cleanup with writes to that branch's draft Release. Cache writers check that the branch still exists. Cleanup rechecks that the exact branch ref is absent, then deletes only the matching draft in the CI cache namespace by release ID. A recreated branch or an already absent draft requires no action. [GitHub Actions delete event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#delete) · [Delete a release](https://docs.github.com/en/rest/releases/releases#delete-a-release)
+The default branch's cleanup workflow delegates branch deletion events to `build-common` and uses the same concurrency group as builds of the deleted branch. Cache writers check that the branch still exists. Cleanup rechecks that the exact branch ref is absent, then deletes only the matching draft in the CI cache namespace by release ID. A recreated branch or an already absent draft requires no action. [GitHub Actions delete event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#delete) · [Delete a release](https://docs.github.com/en/rest/releases/releases#delete-a-release)
 
 ## Hosted runner qualification
 
