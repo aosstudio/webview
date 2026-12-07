@@ -30,6 +30,9 @@ done
 
 platform=$(jq -er .sdk.platform "$lock")
 tools=$(jq -er .sdk.build_tools "$lock")
+SOURCE_DATE_EPOCH=$(jq -er .chromium.timestamp "$lock")
+export SOURCE_DATE_EPOCH LC_ALL=C TZ=UTC
+umask 022
 printf '%s  %s\n' "$(jq -er .chromium.deps_sha256 "$lock")" "$src/DEPS" | sha256sum --check --status
 printf '%s  %s\n' "$(jq -er .system_stubs.sha256 "$lock")" \
     "$src/third_party/android_system_sdk/cipd/android_system.jar" | sha256sum --check --status
@@ -43,12 +46,15 @@ test -x "$JAVA_HOME/bin/java"
 export PATH="${gn%/*}:$JAVA_HOME/bin:$PATH"
 
 # The JDK uses /tmp for in-place APK signing even when TMPDIR is set.
-sandbox=(bwrap --unshare-net --die-with-parent --ro-bind / / --dev /dev --proc /proc
+sandbox=(bwrap --unshare-user --unshare-net --die-with-parent --ro-bind / / --dev /dev --proc /proc
     --bind "$output" "$output" --bind "$output/tmp" /tmp --ro-bind "$src" "$src" --ro-bind "$sdk" "$sdk"
     --ro-bind "$clang" "$clang" --chdir "$src" --setenv HOME "$output/home"
     --setenv TMPDIR "$output/tmp" --setenv PYTHONDONTWRITEBYTECODE 1)
 
 configure() {
+    # Check the host startup objects and libraries before planning or compiling.
+    printf 'int main() { return 0; }\n' | "${sandbox[@]}" "$clang/bin/clang++" \
+        -fPIE -pie -nostdlib++ -fuse-ld=lld -x c++ - -o /dev/null
     cat "$repo/config/webview.gn" >"$build/args.gn"
     {
         printf 'clang_base_path = "%s"\n' "$clang"
@@ -64,19 +70,21 @@ build_targets() {
     "${sandbox[@]}" ninja -C "$build" -j "${JOBS:-8}" "$@"
 }
 
-notices() {
-    "${sandbox[@]}" bash "$repo/scripts/package.sh" "$build" "$python" "$lock"
+finalize() {
+    "${sandbox[@]}" bash "$repo/scripts/package.sh" sign "$build/apks/SystemWebView64.apk" \
+        "$sdk/build-tools/$tools/apksigner" "${src%/*}/signing" "$lock"
+    "${sandbox[@]}" bash "$repo/scripts/package.sh" "$build" "$python"
 }
 
 case "$mode" in
     all)
         configure
         build_targets system_webview_apk
-        notices
+        finalize
         "$python" "$repo/scripts/verify.py" --apk "$build/apks/SystemWebView64.apk" --sdk "$sdk"
         ;;
     configure) configure ;;
     ninja) build_targets "$@" ;;
-    notices) notices ;;
+    finalize) finalize ;;
     *) printf 'Unknown build mode: %s\n' "$mode" >&2; exit 2 ;;
 esac

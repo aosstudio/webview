@@ -15,6 +15,7 @@ jobs:
     if: github.ref_type == 'branch'
     permissions:
       contents: write
+      packages: write
     uses: ./.github/workflows/build-stage.yml
     with:
       stage: toolchain

@@ -1,16 +1,16 @@
 # Hosted WebView build plan
 
-Build on GitHub-hosted Linux. The local and hosted paths should use the same stage commands. Keep release publication gated on verification of the candidate APK and its license material.
+Build on GitHub-hosted Linux using the same pinned Debian 13 image and build commands as the local build. Release publication follows verification of the candidate APK and its license material.
 
 ## Run a candidate build
 
 Select **Build WebView** in GitHub Actions and choose the branch to build. The toolchain job builds the locked GN and Clang sources and shares its output through the branch's draft Release. On a cache miss, each build runner prepares the source tree and SDK from the repository locks before running GN. The hosted and local paths share the [input preparation script](../scripts/intake.py).
 
-The plan job fills two private GHCR caches on a miss, including when the build plan itself is reused. The Chromium source cache is tagged by Chromium commit. The build-input cache bundles the other original downloads under a tag derived from their locks and the Chromium commit, which supplies the npm lock. Both caches are shared across branches. Jobs that need to build pull them by OCI digest and verify each input against its lock before extraction. Each runner applies the patches from its own checkout.
+The plan job fills the private GHCR source caches on a miss, including when the build plan itself is reused. The Chromium source cache is tagged by Chromium commit. The build-input bundle is keyed by its immutable inputs and the Chromium commit, which supplies the npm lock. When building a new bundle, the plan job uses the shared per-download cache for eligible third-party URLs, so an unchanged dependency can be reused across bundle revisions and branches. Build jobs pull the two source archives by OCI digest and verify their contents against the locks before extraction. Each runner downloads the rolling SDK, system stubs and NDK Release assets directly as needed, verifies their digests, and applies the patches from its own checkout.
 
 Find the candidate APK and its license material in `apk.tar.zst` in the branch's draft Release. APK verification runs after the upload and also runs when an APK is reused.
 
-After APK verification succeeds on `main`, the build publishes `aosstudio-webview-x86_64.tar.zst` to the `latest` Nightly prerelease. The archive contains the APK, NOTICE, SPDX inventory and recorded build inputs.
+After APK verification succeeds on `main`, the build publishes `aosstudio-webview-x86_64.tar.zst` to the `latest` Nightly prerelease. The archive contains the APK, NOTICE and SPDX inventory.
 
 ## Stage boundaries
 
@@ -49,9 +49,9 @@ The final link invocation took 53.5 seconds locally. Its full input inventory sp
 
 ## Reuse between commits
 
-Store reusable build output in one draft GitHub Release per branch. The branch's full ref determines the draft tag. Assets have fixed stage names such as `plan.json`, `prepare-finish.tar.zst`, and `native-07.tar.zst`. Each upload records the source commit and run URL in its label. [GitHub Releases API](https://docs.github.com/en/rest/releases/releases)
+Store reusable Debian build output in one draft GitHub Release per branch. The branch's full ref determines the draft tag in the Debian cache namespace. Assets have fixed stage names such as `plan.json`, `prepare-finish.tar.zst`, and `native-07.tar.zst`. Each upload records the source commit and run URL in its label. [GitHub Releases API](https://docs.github.com/en/rest/releases/releases)
 
-Each job reuses its complete asset if present and builds it on a miss. Before extracting a prerequisite, the job verifies the asset against GitHub's published digest. Each file must be smaller than 2 GiB. Larger handoffs use upload-specific part names and a fixed-name manifest, such as `link.tar.zst.json`, uploaded last. [Release asset API](https://docs.github.com/en/rest/releases/assets) · [Release size limits](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases#storage-and-bandwidth-quotas)
+Each job reuses its complete asset if present and builds it on a miss. Before extracting a prerequisite, the job verifies the asset against GitHub's published digest. The shared cache splits archives larger than 1 GiB and uploads the fixed-name manifest, such as `link.tar.zst.json`, after the parts. [Release asset API](https://docs.github.com/en/rest/releases/assets)
 
 To force a rebuild, delete the job's asset in the draft Release, or delete its manifest for a multipart asset. Delete each downstream asset that also needs rebuilding. Other stages keep using their existing assets, including when the commit or an upstream asset changes.
 

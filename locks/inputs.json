@@ -34,19 +34,31 @@
   "sdk": {
     "platform": "37.0",
     "build_tools": "36.0.0",
-    "url": "https://github.com/aosstudio/sdk/releases/download/latest/aosstudio-sdk-37.0-linux-x86_64.tar.gz",
-    "sha256": "df80391fda5f41faf4c55baa23dfcd23f33b55533861f125e3106b95d5e48f8d"
+    "url": "https://github.com/aosstudio/sdk/releases/download/latest/aosstudio-sdk-37.0-x86_64-linux-gnu.tar.gz",
+    "sha256": "b878324509bd26173bdd593b2160d429a694d77128b29dabcdbaff6d1e4e89a6"
   },
   "system_stubs": {
     "url": "https://github.com/aosstudio/sdk-platform/releases/download/latest/aosstudio-system-stubs-37.0.jar",
-    "sha256": "46ded8857ae21e9e6a909f76a173c27a25a96c6648775fb03b8c4768d6b08f4d"
+    "sha256": "d20ed1513bd483768476624502b0c13ef298afedb72bf672ea8ae5c01385cbf6"
   },
   "ndk": {
     "version": "28.2.13676358",
-    "url": "https://github.com/aosstudio/ndk/releases/download/latest/aosstudio-ndk-28.2.13676358-linux-x86_64.zip",
-    "sha256": "a1f689d378c1cdcb0f3d256da827bed996cbfbc34dcffc3a7b63d698f50896c1",
+    "url": "https://github.com/aosstudio/ndk/releases/download/latest/aosstudio-ndk-28.2.13676358-x86_64-linux-gnu.zip",
+    "sha256": "b43589b4d9937fe3b425f585865948fca50ec0248d80080b43919f00de1ca61d",
     "media_header_url": "https://raw.githubusercontent.com/LineageOS/android_frameworks_av/1c5914737a1a89d0c5b3e52e8289019eab3f8cbf/media/ndk/include/media/NdkMediaCodecInfo.h",
     "media_header_sha256": "cde27c6425c4cd2299d50e8fe6414662704ce74430e986705ec283683b28bcd3"
+  },
+  "github_cli": {
+    "version": "2.106.0",
+    "url": "https://github.com/cli/cli/releases/download/v2.106.0/gh_2.106.0_linux_amd64.tar.gz",
+    "sha256": "a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033"
+  },
+  "signing": {
+    "key_url": "https://raw.githubusercontent.com/LineageOS/android_build/90d006387398ae6899145e6531a304500cfa0f70/target/product/security/testkey.pk8",
+    "key_sha256": "495675d32e89a149d5abe191f4e9c0e218b9068714e9b53a7c91e164a0741a23",
+    "certificate_url": "https://raw.githubusercontent.com/LineageOS/android_build/90d006387398ae6899145e6531a304500cfa0f70/target/product/security/testkey.x509.pem",
+    "certificate_sha256": "a4384ba815b9499a5ce349b4e33c1755278873fe2eac150a068823f526e6dbde",
+    "signer_sha256": "a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc"
   },
   "apk": {
     "filename": "SystemWebView64.apk",

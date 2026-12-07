@@ -16,6 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          submodules: true
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -25,7 +26,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends shellcheck
-          python -m pip install --only-binary=:all: --require-hashes -r ci/lint-requirements.txt
+
+      - uses: aosstudio/build-common/actions/setup-python-lint@ab761ec845b8f3f53558e25462e55ee77c2f4505
 
       - name: Check sources
         run: make check PYTHON=python

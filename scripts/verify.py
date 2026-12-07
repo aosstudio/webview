@@ -80,11 +80,30 @@ def verify_apk(apk: Path, sdk: Path) -> None:
         signing_env["PATH"] = os.pathsep.join(
             (str(Path(java_home) / "bin"), signing_env.get("PATH", os.defpath))
         )
-    signing = subprocess.check_output(
-        [tools / "apksigner", "verify", "--verbose", apk], text=True, env=signing_env
-    )
-    if "Verified using v2 scheme (APK Signature Scheme v2): true" not in signing:
-        raise ValueError("Expected an APK Signature Scheme v2 signature")
+    signer = f"Signer #1 certificate SHA-256 digest: {lock['signing']['signer_sha256']}"
+    for version, sdk_range in (
+        (3, []),
+        (2, ["--min-sdk-version", "24", "--max-sdk-version", "27"]),
+    ):
+        signing = subprocess.check_output(
+            [
+                tools / "apksigner",
+                "verify",
+                "--verbose",
+                "--print-certs",
+                *sdk_range,
+                apk,
+            ],
+            text=True,
+            env=signing_env,
+        ).splitlines()
+        if (
+            f"Verified using v{version} scheme (APK Signature Scheme v{version}): true"
+            not in signing
+        ):
+            raise ValueError(f"Expected an APK Signature Scheme v{version} signature")
+        if "Number of signers: 1" not in signing or signer not in signing:
+            raise ValueError("Expected the AVD WebView signing certificate")
     print(
         f"Verified {expected['package']} {lock['chromium']['version']} ({expected['abi']})."
     )

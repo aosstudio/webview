@@ -7,6 +7,7 @@ output=$3
 ndk=$4
 jobs=${JOBS:-4}
 python=${PYTHON:-python3}
+umask 022
 llvm="$sources/llvm-project"
 clang="$output/clang"
 ndk_tools="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
@@ -21,6 +22,7 @@ cmake -S "$llvm/llvm" -B "$work/llvm" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21 \
     -DCMAKE_INSTALL_PREFIX="$clang" -DCLANG_VENDOR=AOSStudio \
+    -DLLVM_APPEND_VC_REV=OFF \
     -DLLVM_ENABLE_PROJECTS='clang;lld' -DLLVM_TARGETS_TO_BUILD=X86 \
     -DLLVM_PARALLEL_LINK_JOBS=1 -DLLVM_INSTALL_TOOLCHAIN_ONLY=ON \
     -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
