@@ -35,7 +35,7 @@
     "platform": "37.0",
     "build_tools": "36.0.0",
     "url": "https://github.com/aosstudio/sdk/releases/download/latest/aosstudio-sdk-37.0-x86_64-linux-gnu.tar.gz",
-    "sha256": "0a6eee89139dec0128960a2ccced24e7a26ec7aef5a4a980cff53110bed45330"
+    "sha256": "b878324509bd26173bdd593b2160d429a694d77128b29dabcdbaff6d1e4e89a6"
   },
   "system_stubs": {
     "url": "https://github.com/aosstudio/sdk-platform/releases/download/latest/aosstudio-system-stubs-37.0.jar",
