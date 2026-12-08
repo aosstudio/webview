@@ -6,6 +6,10 @@ on:
       stage:
         required: true
         type: string
+      abi:
+        type: string
+      abis:
+        type: string
       release:
         type: string
       matrices:
@@ -35,6 +39,8 @@ jobs:
       matrices: ${{ steps.matrices.outputs.matrices }}
     env:
       STAGE: ${{ inputs.stage }}
+      WEBVIEW_ABI: ${{ inputs.abi }}
+      BUILD_ABIS: ${{ inputs.abis }}
       CACHE_RELEASE: ${{ inputs.release }}
       BUILD_MATRICES: ${{ inputs.matrices }}
       PYTHONPATH: build-common/python
@@ -53,17 +59,24 @@ jobs:
       - name: Install Debian base and GitHub CLI
         run: |
           bash ci/setup-debian.sh base
-          python3 scripts/hosted.py install-github-cli "$STAGE"
+          if [[ "$STAGE" != inputs ]]; then
+            python3 scripts/hosted.py install-github-cli "$STAGE"
+          fi
 
       - name: Look up the stage output
         id: lookup
+        if: inputs.stage != 'inputs' && inputs.stage != 'publish'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/hosted.py lookup "$STAGE"
 
       - uses: ./build-common/actions/setup-oras
-        if: inputs.stage == 'plan' || steps.lookup.outputs.hit == 'false'
+        if: inputs.stage == 'inputs' || steps.lookup.outputs.hit == 'false'
         continue-on-error: ${{ inputs.stage == 'toolchain' }}
+
+      - name: Prepare shared download caches
+        if: inputs.stage == 'inputs'
+        run: python3 scripts/hosted.py setup "$STAGE"
 
       - name: Install build prerequisites
         if: steps.lookup.outputs.hit == 'false' && inputs.stage != 'toolchain'
@@ -76,14 +89,10 @@ jobs:
         run: bash ci/setup-debian.sh toolchain
 
       - name: Stage inputs and generate Ninja files
-        if: inputs.stage == 'plan' || (steps.lookup.outputs.hit == 'false' && inputs.stage != 'toolchain')
-        env:
-          STAGE_CACHE_HIT: ${{ steps.lookup.outputs.hit }}
+        if: steps.lookup.outputs.hit == 'false' && inputs.stage != 'toolchain'
         run: |
           python3 scripts/hosted.py setup "$STAGE"
-          if [[ "$STAGE_CACHE_HIT" == false ]]; then
-            python3 scripts/hosted.py configure "$STAGE"
-          fi
+          python3 scripts/hosted.py configure "$STAGE"
 
       - name: Restore prerequisite outputs
         if: steps.lookup.outputs.hit == 'false' && inputs.stage != 'plan' && inputs.stage != 'toolchain'
@@ -120,17 +129,17 @@ jobs:
         if: inputs.stage == 'apk'
         run: python3 scripts/hosted.py verify "$STAGE"
 
-      - name: Prepare Nightly asset
+      - name: Restore verified Nightly assets
         id: nightly
-        if: inputs.stage == 'apk' && github.ref == 'refs/heads/main'
-        run: |
-          make archive
-          printf 'asset=%s\n' out/aosstudio-webview-x86_64.tar.zst >> "$GITHUB_OUTPUT"
+        if: inputs.stage == 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/hosted.py prepare-nightly "$STAGE"
 
       - name: Publish Nightly release
-        if: inputs.stage == 'apk' && github.ref == 'refs/heads/main'
+        if: inputs.stage == 'publish'
         uses: aosstudio/build-common/actions/publish-nightly@ab761ec845b8f3f53558e25462e55ee77c2f4505
         env:
           GH_TOKEN: ${{ github.token }}
         with:
-          assets: ${{ steps.nightly.outputs.asset }}
+          assets: ${{ steps.nightly.outputs.assets }}

@@ -63,7 +63,6 @@
   "apk": {
     "filename": "SystemWebView64.apk",
     "package": "com.android.webview",
-    "abi": "x86_64",
     "target_sdk": 37
   }
 }

@@ -8,7 +8,12 @@ clang=$(realpath -e -- "${CLANG_ROOT:?Set CLANG_ROOT to the prepared Chromium Cl
 gn=$(realpath -e -- "$(command -v "${GN:-gn}")")
 python=$(realpath -e -- "$(command -v "${PYTHON:-python3}")")
 output=$(realpath -m -- "${WEBVIEW_OUT:-$repo/out}")
-build="$output/build"
+abi=${WEBVIEW_ABI:-x86_64}
+case "$abi" in
+    x86_64) cpu=x64; build="$output/build" ;;
+    arm64-v8a) cpu=arm64; build="$output/build-arm64-v8a" ;;
+    *) printf 'Unsupported WebView ABI: %s\n' "$abi" >&2; exit 2 ;;
+esac
 lock="$repo/locks/inputs.json"
 target=//android_webview:system_webview_apk
 ndk_sysroot="$src/third_party/android_toolchain/ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
@@ -57,6 +62,7 @@ configure() {
         -fPIE -pie -nostdlib++ -fuse-ld=lld -x c++ - -o /dev/null
     cat "$repo/config/webview.gn" >"$build/args.gn"
     {
+        printf 'target_cpu = "%s"\n' "$cpu"
         printf 'clang_base_path = "%s"\n' "$clang"
         printf 'android_sdk_root = "%s"\npublic_android_sdk_root = "%s"\n' "$sdk" "$sdk"
         printf 'public_android_sdk_platform_version = "%s"\n' "$platform"
@@ -81,7 +87,7 @@ case "$mode" in
         configure
         build_targets system_webview_apk
         finalize
-        "$python" "$repo/scripts/verify.py" --apk "$build/apks/SystemWebView64.apk" --sdk "$sdk"
+        "$python" "$repo/scripts/verify.py" --abi "$abi" --apk "$build/apks/SystemWebView64.apk" --sdk "$sdk"
         ;;
     configure) configure ;;
     ninja) build_targets "$@" ;;

@@ -4,13 +4,13 @@ Build on GitHub-hosted Linux using the same pinned Debian 13 image and build com
 
 ## Run a candidate build
 
-Select **Build WebView** in GitHub Actions and choose the branch to build. The toolchain job builds the locked GN and Clang sources and shares its output through the branch's draft Release. On a cache miss, each build runner prepares the source tree and SDK from the repository locks before running GN. The hosted and local paths share the [input preparation script](../scripts/intake.py).
+Select **Build WebView** in GitHub Actions and choose the branch to build. The x86_64 and arm64-v8a checkboxes are both enabled by default. Both builds use the same Linux x86_64 host toolchain and the same source cache preparation job. On a stage cache miss, each build runner prepares the source tree and SDK from the repository locks before running GN. The hosted and local paths share the [input preparation script](../scripts/intake.py).
 
-The plan job fills the private GHCR source caches on a miss, including when the build plan itself is reused. The Chromium source cache is tagged by Chromium commit. The build-input bundle is keyed by its immutable inputs and the Chromium commit, which supplies the npm lock. When building a new bundle, the plan job uses the shared per-download cache for eligible third-party URLs, so an unchanged dependency can be reused across bundle revisions and branches. Build jobs pull the two source archives by OCI digest and verify their contents against the locks before extraction. Each runner downloads the rolling SDK, system stubs and NDK Release assets directly as needed, verifies their digests, and applies the patches from its own checkout.
+The inputs job fills the private GHCR source caches on a miss, including when both build plans are reused. The Chromium source cache is tagged by Chromium commit. The build-input bundle is keyed by its immutable inputs and the Chromium commit, which supplies the npm lock. The inputs job uses the shared per-download cache for eligible third-party URLs, so an unchanged dependency can be reused across bundle revisions and branches. Build jobs pull the two source archives by OCI digest and verify their contents against the locks before extraction. Each runner downloads the rolling SDK, system stubs and NDK Release assets directly as needed, verifies their digests, and applies the patches from its own checkout.
 
-Find the candidate APK and its license material in `apk.tar.zst` in the branch's draft Release. APK verification runs after the upload and also runs when an APK is reused.
+Find the x86_64 candidate and its license material in `apk.tar.zst` and the ARM64 candidate in `apk-arm64-v8a.tar.zst` in the branch's draft Release. APK verification runs after the upload and also runs when an APK is reused.
 
-After APK verification succeeds on `main`, the build publishes `aosstudio-webview-x86_64.tar.zst` to the `latest` Nightly prerelease. The archive contains the APK, NOTICE and SPDX inventory.
+After all selected APKs pass verification on `main`, one job publishes their `aosstudio-webview-<abi>.tar.zst` archives to the `latest` Nightly prerelease. Each archive contains the APK, NOTICE and SPDX inventory. A single-ABI run updates only its own Nightly asset.
 
 ## Stage boundaries
 
@@ -49,13 +49,13 @@ The final link invocation took 53.5 seconds locally. Its full input inventory sp
 
 ## Reuse between commits
 
-Store reusable Debian build output in one draft GitHub Release per branch. The branch's full ref determines the draft tag in the Debian cache namespace. Assets have fixed stage names such as `plan.json`, `prepare-finish.tar.zst`, and `native-07.tar.zst`. Each upload records the source commit and run URL in its label. [GitHub Releases API](https://docs.github.com/en/rest/releases/releases)
+Store reusable Debian build output in one draft GitHub Release per branch. Both ABIs share `toolchain-x86_64-aarch64.tar.zst`. Stage assets use names such as `plan.json` and `native-07.tar.zst` for x86_64, and `plan-arm64-v8a.json` and `native-07-arm64-v8a.tar.zst` for ARM64. Each upload records the source commit and run URL in its label. [GitHub Releases API](https://docs.github.com/en/rest/releases/releases)
 
 Each job reuses its complete asset if present and builds it on a miss. Before extracting a prerequisite, the job verifies the asset against GitHub's published digest. The shared cache splits archives larger than 1 GiB and uploads the fixed-name manifest, such as `link.tar.zst.json`, after the parts. [Release asset API](https://docs.github.com/en/rest/releases/assets)
 
 To force a rebuild, delete the job's asset in the draft Release, or delete its manifest for a multipart asset. Delete each downstream asset that also needs rebuilding. Other stages keep using their existing assets, including when the commit or an upstream asset changes.
 
-Put a cleanup workflow on the default branch. On GitHub's `delete` event, use `github.event.ref` and handle branch deletions only. Serialize cleanup with writes to that branch's draft Release. Cache writers check that the branch still exists. Cleanup rechecks that the exact branch ref is absent, then deletes only the matching draft in the CI cache namespace by release ID. A recreated branch or an already absent draft requires no action. [GitHub Actions delete event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#delete) · [Delete a release](https://docs.github.com/en/rest/releases/releases#delete-a-release)
+The default branch's cleanup workflow delegates branch deletion events to `build-common` and uses the same concurrency group as builds of the deleted branch. Cache writers check that the branch still exists. Cleanup rechecks that the exact branch ref is absent, then deletes only the matching draft in the CI cache namespace by release ID. A recreated branch or an already absent draft requires no action. [GitHub Actions delete event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#delete) · [Delete a release](https://docs.github.com/en/rest/releases/releases#delete-a-release)
 
 ## Hosted runner qualification
 
