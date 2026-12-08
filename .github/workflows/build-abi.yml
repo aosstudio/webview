@@ -1,0 +1,126 @@
+name: Build a WebView ABI
+
+on:
+  workflow_call:
+    inputs:
+      abi:
+        required: true
+        type: string
+      release:
+        required: true
+        type: string
+
+jobs:
+  plan:
+    permissions:
+      contents: write
+      packages: read
+    uses: ./.github/workflows/build-stage.yml
+    with:
+      abi: ${{ inputs.abi }}
+      stage: plan
+      release: ${{ inputs.release }}
+
+  smoke:
+    needs: plan
+    permissions:
+      contents: write
+      packages: read
+    uses: ./.github/workflows/build-stage.yml
+    with:
+      abi: ${{ inputs.abi }}
+      stage: smoke
+      release: ${{ inputs.release }}
+      matrices: ${{ needs.plan.outputs.matrices }}
+
+  prepare-base:
+    needs: plan
+    permissions:
+      contents: write
+      packages: read
+    uses: ./.github/workflows/build-stage.yml
+    with:
+      abi: ${{ inputs.abi }}
+      stage: prepare-base
+      release: ${{ inputs.release }}
+      matrices: ${{ needs.plan.outputs.matrices }}
+
+  prepare-compile:
+    needs: [plan, prepare-base]
+    permissions:
+      contents: write
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: ${{ fromJSON(needs.plan.outputs.matrices).prepare }}
+    uses: ./.github/workflows/build-stage.yml
+    with:
+      abi: ${{ inputs.abi }}
+      stage: ${{ matrix.stage }}
+      release: ${{ inputs.release }}
+      matrices: ${{ needs.plan.outputs.matrices }}
+
+  prepare-finish:
+    needs: [plan, prepare-compile]
+    permissions:
+      contents: write
+      packages: read
+    uses: ./.github/workflows/build-stage.yml
+    with:
+      abi: ${{ inputs.abi }}
+      stage: prepare-finish
+      release: ${{ inputs.release }}
+      matrices: ${{ needs.plan.outputs.matrices }}
+
+  native:
+    needs: [plan, prepare-finish]
+    permissions:
+      contents: write
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: ${{ fromJSON(needs.plan.outputs.matrices).native }}
+    uses: ./.github/workflows/build-stage.yml
+    with:
+      abi: ${{ inputs.abi }}
+      stage: ${{ matrix.stage }}
+      release: ${{ inputs.release }}
+      matrices: ${{ needs.plan.outputs.matrices }}
+
+  java:
+    needs: [plan, prepare-finish]
+    permissions:
+      contents: write
+      packages: read
+    uses: ./.github/workflows/build-stage.yml
+    with:
+      abi: ${{ inputs.abi }}
+      stage: java
+      release: ${{ inputs.release }}
+      matrices: ${{ needs.plan.outputs.matrices }}
+
+  link:
+    needs: [plan, native]
+    permissions:
+      contents: write
+      packages: read
+    uses: ./.github/workflows/build-stage.yml
+    with:
+      abi: ${{ inputs.abi }}
+      stage: link
+      release: ${{ inputs.release }}
+      matrices: ${{ needs.plan.outputs.matrices }}
+
+  apk:
+    needs: [plan, smoke, link, java]
+    permissions:
+      contents: write
+      packages: read
+    uses: ./.github/workflows/build-stage.yml
+    with:
+      abi: ${{ inputs.abi }}
+      stage: apk
+      release: ${{ inputs.release }}
+      matrices: ${{ needs.plan.outputs.matrices }}

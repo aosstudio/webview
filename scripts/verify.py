@@ -9,12 +9,12 @@ from zipfile import ZIP_STORED, ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ELF_MACHINES = {"x86_64": 62, "arm64-v8a": 183}
 
 
 class APK(TypedDict):
     filename: str
     package: str
-    abi: str
     target_sdk: int
 
 
@@ -42,25 +42,32 @@ def check_sources() -> None:
                 raise ValueError(f"Expected an HTTPS URL for {name}")
 
 
-def verify_apk(apk: Path, sdk: Path) -> None:
+def verify_apk(apk: Path, sdk: Path, abi: str) -> None:
     lock = json.loads((ROOT / "locks/inputs.json").read_text(encoding="utf-8"))
     expected: APK = lock["apk"]
     tools = sdk / "build-tools" / lock["sdk"]["build_tools"]
     with ZipFile(apk) as archive:
         if archive.testzip() is not None:
             raise ValueError(f"Invalid ZIP CRC in {apk}")
-        abis = {
-            entry.split("/")[1]
+        native = [
+            entry
             for entry in archive.namelist()
             if entry.startswith("lib/") and entry.endswith(".so")
-        }
-        if abis != {expected["abi"]}:
+        ]
+        abis = {entry.split("/")[1] for entry in native}
+        if abis != {abi}:
             raise ValueError(f"Unexpected native ABIs: {sorted(abis)}")
-        for name in ("libwebviewchromium.so", "libcrashpad_handler_trampoline.so"):
+        for entry in native:
+            with archive.open(entry) as library:
+                header = library.read(20)
             if (
-                archive.getinfo(f"lib/{expected['abi']}/{name}").compress_type
-                != ZIP_STORED
+                len(header) != 20
+                or header[:6] != b"\x7fELF\x02\x01"  # 64-bit, little endian
+                or int.from_bytes(header[18:20], "little") != ELF_MACHINES[abi]
             ):
+                raise ValueError(f"Expected a {abi} ELF library in {entry}")
+        for name in ("libwebviewchromium.so", "libcrashpad_handler_trampoline.so"):
+            if archive.getinfo(f"lib/{abi}/{name}").compress_type != ZIP_STORED:
                 raise ValueError(f"Expected an uncompressed native library: {name}")
 
     badging = subprocess.check_output(
@@ -104,9 +111,7 @@ def verify_apk(apk: Path, sdk: Path) -> None:
             raise ValueError(f"Expected an APK Signature Scheme v{version} signature")
         if "Number of signers: 1" not in signing or signer not in signing:
             raise ValueError("Expected the AVD WebView signing certificate")
-    print(
-        f"Verified {expected['package']} {lock['chromium']['version']} ({expected['abi']})."
-    )
+    print(f"Verified {expected['package']} {lock['chromium']['version']} ({abi}).")
 
 
 def main() -> None:
@@ -115,13 +120,14 @@ def main() -> None:
     )
     parser.add_argument("--apk", type=Path)
     parser.add_argument("--sdk", type=Path)
+    parser.add_argument("--abi", choices=ELF_MACHINES, default="x86_64")
     args = parser.parse_args()
     if args.apk is None:
         check_sources()
     elif args.sdk is None:
         parser.error("--apk requires --sdk")
     else:
-        verify_apk(args.apk, args.sdk)
+        verify_apk(args.apk, args.sdk, args.abi)
 
 
 if __name__ == "__main__":

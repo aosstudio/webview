@@ -15,13 +15,16 @@ from build_common.registry_cache import RegistryCache
 from build_common.release_cache import Asset, Receipt, ReleaseCache
 from intake import bootstrap, extract_tar, fetch, setup, stage_signing
 from plan import ROOT, SMOKE, Stage
+from verify import ELF_MACHINES
 
 
 OUT = ROOT / "out"
 INPUTS = OUT / "inputs"
-BUILD = OUT / "build"
+ABI = os.environ.get("WEBVIEW_ABI") or "x86_64"
+BUILD = OUT / ("build" if ABI == "x86_64" else f"build-{ABI}")
 STATE = OUT / "hosted"
 ARCHIVES = OUT / "archives"
+TOOLCHAIN = "toolchain-x86_64-aarch64.tar.zst"
 
 
 class Job(TypedDict):
@@ -81,9 +84,14 @@ def emit_matrices() -> None:
     job_output("matrices", json.dumps(matrices, separators=(",", ":")))
 
 
+def stage_asset(stage: str, abi: str) -> str:
+    suffix = "" if abi == "x86_64" else f"-{abi}"
+    return f"plan{suffix}.json" if stage == "plan" else f"{stage}{suffix}.tar.zst"
+
+
 def lookup(cache: ReleaseCache, stage: str) -> None:
     upstream: dict[str, Receipt] = {}
-    name = "plan.json" if stage == "plan" else f"{stage}.tar.zst"
+    name = TOOLCHAIN if stage == "toolchain" else stage_asset(stage, ABI)
     if stage == "toolchain":
         release = cache.ensure()
         hit = cache.lookup(release, name)
@@ -93,18 +101,18 @@ def lookup(cache: ReleaseCache, stage: str) -> None:
         assets: dict[str, Asset] = cache.assets(release)
         hit = cache.lookup(release, name, assets=assets)
         if hit is None:
-            toolchain = cache.lookup(release, "toolchain.tar.zst", assets=assets)
+            toolchain = cache.lookup(release, TOOLCHAIN, assets=assets)
             if toolchain is None:
                 raise ValueError(
                     "Missing build toolchain in the branch's draft Release"
                 )
             if stage != "plan":
-                plan = cache.lookup(release, "plan.json", assets=assets)
+                plan = cache.lookup(release, stage_asset("plan", ABI), assets=assets)
                 if plan is None:
                     raise ValueError("The plan was removed during the build")
                 cache.fetch(plan, STATE / "plan.json")
                 upstream = lookup_prerequisites(cache, release, assets, stage)
-            cache.fetch(toolchain, STATE / "toolchain.tar.zst")
+            cache.fetch(toolchain, STATE / TOOLCHAIN)
         elif stage == "plan":
             cache.fetch(hit, STATE / "plan.json")
 
@@ -135,7 +143,7 @@ def lookup_prerequisites(
         for parent in parents[job]:
             if parent not in upstream:
                 dependencies(parent)
-                receipt = cache.lookup(release, f"{parent}.tar.zst", assets=assets)
+                receipt = cache.lookup(release, stage_asset(parent, ABI), assets=assets)
                 if receipt is None:
                     raise ValueError(f"Missing upstream handoff for {parent}")
                 upstream[parent] = receipt
@@ -150,12 +158,12 @@ def load_job() -> Job:
 
 
 def cache_chromium(
-    stage: str,
     package: str,
     source: dict[str, str],
     cache: RegistryCache,
     source_url: str,
     *,
+    populate: bool,
     needed: bool,
 ) -> None:
     revision = source["commit"]
@@ -163,8 +171,8 @@ def cache_chromium(
         raise ValueError(f"Invalid Chromium commit {revision}")
     reference = f"{package}:{revision}"
     digest = cache.resolve(reference)
-    if digest is None and stage != "plan":
-        raise ValueError(f"Missing {reference}; the plan job fills the source cache")
+    if digest is None and not populate:
+        raise ValueError(f"Missing {reference}; the inputs job fills the source cache")
 
     filename = "chromium.tar.gz"
     if digest is None:
@@ -211,7 +219,7 @@ def restore_input_archives(archive: Path, chromium_digest: str) -> None:
         bundle.extractall(ARCHIVES, members=members, filter="data")
 
 
-def setup_cached_inputs(stage: str) -> None:
+def setup_cached_inputs(*, populate: bool) -> None:
     lock: dict[str, dict[str, str]] = json.loads(
         (ROOT / "locks/inputs.json").read_text(encoding="utf-8")
     )
@@ -237,20 +245,19 @@ def setup_cached_inputs(stage: str) -> None:
     reference = f"{package}:v2-{tag}"
     cache = RegistryCache([])
     digest = cache.resolve(reference)
-    if digest is None and stage != "plan":
+    if digest is None and not populate:
         raise ValueError(
-            f"Missing {reference}; the plan job fills the input archive cache"
+            f"Missing {reference}; the inputs job fills the input archive cache"
         )
 
-    needs_build = load_job()["hit"] is None
     ARCHIVES.mkdir(parents=True, exist_ok=True)
     cache_chromium(
-        stage,
         f"{registry}-chromium-source",
         chromium,
         cache,
         source_url,
-        needed=needs_build or digest is None,
+        populate=populate,
+        needed=not populate or digest is None,
     )
     if digest is None:
         with TemporaryDirectory(dir=ARCHIVES) as directory:
@@ -277,7 +284,7 @@ def setup_cached_inputs(stage: str) -> None:
                 artifact_type="application/vnd.aosstudio.webview.build-inputs.v1",
                 source_url=source_url,
             )
-    elif needs_build:
+    elif not populate:
         with TemporaryDirectory(dir=ARCHIVES) as directory:
             work = Path(directory)
             cache.pull(f"{package}@{digest}", work)
@@ -327,6 +334,7 @@ def build_environment() -> dict[str, str]:
         "JAVA_HOME": str(INPUTS / "jdk"),
         "PYTHON": sys.executable,
         "JOBS": "4",
+        "WEBVIEW_ABI": ABI,
     }
 
 
@@ -420,6 +428,23 @@ def build(stage: str) -> None:
     )
 
 
+def prepare_nightly(cache: ReleaseCache) -> None:
+    selected: list[str] = json.loads(os.environ["BUILD_ABIS"])
+    release = int(os.environ["CACHE_RELEASE"])
+    assets = cache.assets(release)
+    archives = []
+    for abi in selected:
+        name = stage_asset("apk", abi)
+        candidate = cache.lookup(release, name, assets=assets)
+        if candidate is None:
+            raise ValueError(f"Missing verified Nightly candidate {name}")
+        archive = OUT / f"aosstudio-webview-{abi}.tar.zst"
+        cache.fetch(candidate, archive)
+        archives.append(archive)
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        print("assets<<EOF", *archives, "EOF", sep="\n", file=output)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Run a stage of the GitHub-hosted WebView build."
@@ -437,10 +462,13 @@ def main() -> None:
             "matrices",
             "verify",
             "install-github-cli",
+            "prepare-nightly",
         ),
     )
     parser.add_argument("stage")
     args = parser.parse_args()
+    if ABI not in ELF_MACHINES:
+        parser.error(f"Unsupported WebView ABI: {ABI}")
     STATE.mkdir(parents=True, exist_ok=True)
     match args.action:
         case "install-github-cli":
@@ -458,11 +486,11 @@ def main() -> None:
                 )
                 cache.store(job["release"], job["name"], path)
         case "setup":
-            if load_job()["hit"] is None:
-                toolchain = STATE / "toolchain.tar.zst"
+            if args.stage != "inputs":
+                toolchain = STATE / TOOLCHAIN
                 extract_tar(toolchain, INPUTS)
                 toolchain.unlink()
-            setup_cached_inputs(args.stage)
+            setup_cached_inputs(populate=args.stage == "inputs")
             if args.stage == "apk":
                 stage_signing(INPUTS, ARCHIVES)
         case "verify-setup":
@@ -483,6 +511,8 @@ def main() -> None:
                 [
                     sys.executable,
                     ROOT / "scripts/verify.py",
+                    "--abi",
+                    ABI,
                     "--apk",
                     BUILD / "apks/SystemWebView64.apk",
                     "--sdk",
@@ -491,6 +521,8 @@ def main() -> None:
                 check=True,
                 env=build_environment(),
             )
+        case "prepare-nightly":
+            prepare_nightly(branch_cache(os.environ["GITHUB_REF_NAME"]))
 
 
 if __name__ == "__main__":

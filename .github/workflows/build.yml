@@ -2,6 +2,15 @@ name: Build WebView
 
 on:
   workflow_dispatch:
+    inputs:
+      x86_64:
+        description: Build x86_64
+        type: boolean
+        default: true
+      arm64-v8a:
+        description: Build arm64-v8a
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -11,8 +20,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  toolchain:
+  select:
     if: github.ref_type == 'branch'
+    runs-on: ubuntu-26.04
+    outputs:
+      abis: ${{ steps.select.outputs.abis }}
+    steps:
+      - name: Select WebView ABIs
+        id: select
+        env:
+          DISPATCH_INPUTS: ${{ toJSON(inputs) }}
+        run: |
+          abis=$(jq -ce '
+            [. as $inputs | ("x86_64", "arm64-v8a") | select($inputs[.] == true)]
+            | if length == 0 then error("Select at least one WebView ABI") else . end
+          ' <<< "$DISPATCH_INPUTS")
+          printf 'abis=%s\n' "$abis" >> "$GITHUB_OUTPUT"
+
+  toolchain:
+    needs: select
     permissions:
       contents: write
       packages: write
@@ -20,108 +46,37 @@ jobs:
     with:
       stage: toolchain
 
-  plan:
-    needs: toolchain
+  inputs:
+    needs: select
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/build-stage.yml
     with:
-      stage: plan
-      release: ${{ needs.toolchain.outputs.release }}
+      stage: inputs
 
-  smoke:
-    needs: [toolchain, plan]
-    permissions:
-      contents: write
-      packages: read
-    uses: ./.github/workflows/build-stage.yml
-    with:
-      stage: smoke
-      release: ${{ needs.toolchain.outputs.release }}
-      matrices: ${{ needs.plan.outputs.matrices }}
-
-  prepare-base:
-    needs: [toolchain, plan]
-    permissions:
-      contents: write
-      packages: read
-    uses: ./.github/workflows/build-stage.yml
-    with:
-      stage: prepare-base
-      release: ${{ needs.toolchain.outputs.release }}
-      matrices: ${{ needs.plan.outputs.matrices }}
-
-  prepare-compile:
-    needs: [toolchain, plan, prepare-base]
+  build:
+    name: Build ${{ matrix.abi }}
+    needs: [select, toolchain, inputs]
     permissions:
       contents: write
       packages: read
     strategy:
       fail-fast: false
       matrix:
-        stage: ${{ fromJSON(needs.plan.outputs.matrices).prepare }}
-    uses: ./.github/workflows/build-stage.yml
+        abi: ${{ fromJSON(needs.select.outputs.abis) }}
+    uses: ./.github/workflows/build-abi.yml
     with:
-      stage: ${{ matrix.stage }}
+      abi: ${{ matrix.abi }}
       release: ${{ needs.toolchain.outputs.release }}
-      matrices: ${{ needs.plan.outputs.matrices }}
 
-  prepare-finish:
-    needs: [toolchain, plan, prepare-compile]
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: [select, toolchain, build]
     permissions:
       contents: write
-      packages: read
     uses: ./.github/workflows/build-stage.yml
     with:
-      stage: prepare-finish
+      stage: publish
       release: ${{ needs.toolchain.outputs.release }}
-      matrices: ${{ needs.plan.outputs.matrices }}
-
-  native:
-    needs: [toolchain, plan, prepare-finish]
-    permissions:
-      contents: write
-      packages: read
-    strategy:
-      fail-fast: false
-      matrix:
-        stage: ${{ fromJSON(needs.plan.outputs.matrices).native }}
-    uses: ./.github/workflows/build-stage.yml
-    with:
-      stage: ${{ matrix.stage }}
-      release: ${{ needs.toolchain.outputs.release }}
-      matrices: ${{ needs.plan.outputs.matrices }}
-
-  java:
-    needs: [toolchain, plan, prepare-finish]
-    permissions:
-      contents: write
-      packages: read
-    uses: ./.github/workflows/build-stage.yml
-    with:
-      stage: java
-      release: ${{ needs.toolchain.outputs.release }}
-      matrices: ${{ needs.plan.outputs.matrices }}
-
-  link:
-    needs: [toolchain, plan, native]
-    permissions:
-      contents: write
-      packages: read
-    uses: ./.github/workflows/build-stage.yml
-    with:
-      stage: link
-      release: ${{ needs.toolchain.outputs.release }}
-      matrices: ${{ needs.plan.outputs.matrices }}
-
-  apk:
-    needs: [toolchain, plan, smoke, link, java]
-    permissions:
-      contents: write
-      packages: read
-    uses: ./.github/workflows/build-stage.yml
-    with:
-      stage: apk
-      release: ${{ needs.toolchain.outputs.release }}
-      matrices: ${{ needs.plan.outputs.matrices }}
+      abis: ${{ needs.select.outputs.abis }}
