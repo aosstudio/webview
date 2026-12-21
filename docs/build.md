@@ -4,7 +4,7 @@ The build target is Chromium `156.0.8078.93`, using the Android 17 / API 37.0 pl
 
 ## Prepare inputs
 
-Run the input preparation script with an empty output directory. It builds GN, Clang and the required compiler-rt libraries, installs the SDK Platform and Build Tools ZIPs from their respective AOSStudio releases, and stages the Chromium dependency tree. It verifies each download against the repository locks and Chromium's pinned npm integrity values. Gitiles archives also have a source-tree digest so changes in compression metadata preserve the same pin. The script then writes the version metadata and applies the WebView patch series. [Input lock](../locks/inputs.json) · [Dependency lock](../locks/dependencies.json)
+Run the input preparation script with an empty output directory. It builds GN, Clang and the required compiler-rt libraries, installs the SDK Platform and Build Tools ZIPs from their respective AOSStudio releases, and stages the Chromium dependency tree. It verifies each download against the repository locks and Chromium's pinned npm integrity values. The Chromium, GN and LLVM locks also pin the source tree so changes to archive metadata do not invalidate a download. The script then writes the version metadata and applies the WebView patch series. [Input lock](../locks/inputs.json) · [Dependency lock](../locks/dependencies.json)
 
 Chromium M156 uses its pinned LLVM 24 revision for Clang and LLD. The same Linux x86_64 host toolchain targets x86_64 and AArch64. The r28c NDK supplies the Android sysroot and `libatomic`. Its LLVM 19 compiler rejects build flags used by M156, including `-fno-lifetime-dse`.
 

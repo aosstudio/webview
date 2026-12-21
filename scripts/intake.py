@@ -33,7 +33,7 @@ class Dependencies(TypedDict):
 
 
 def tree_sha256(path: Path) -> str:
-    # Gitiles can repack the same tree with different tar and gzip metadata.
+    # Gitiles and GitHub can repack the same tree with different tar and gzip metadata.
     entries: dict[str, tuple[str, int, str]] = {}
     with tarfile.open(path) as archive:
         for member in archive:
