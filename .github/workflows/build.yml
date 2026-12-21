@@ -73,6 +73,8 @@ jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     needs: [select, toolchain, build]
+    concurrency:
+      group: nightly-release
     permissions:
       contents: write
     uses: ./.github/workflows/build-stage.yml

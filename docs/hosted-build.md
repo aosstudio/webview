@@ -6,11 +6,17 @@ Build on GitHub-hosted Linux using the same pinned Debian 13 image and build com
 
 Select **Build WebView** in GitHub Actions and choose the branch to build. The x86_64 and arm64-v8a checkboxes are both enabled by default. Both builds use the same Linux x86_64 host toolchain and the same source cache preparation job. On a stage cache miss, each build runner prepares the source tree and SDK from the repository locks before running GN. The hosted and local paths share the [input preparation script](../scripts/intake.py).
 
-The inputs job fills the private GHCR source caches on a miss, including when both build plans are reused. The Chromium source cache is tagged by Chromium commit. The build-input bundle is keyed by its immutable inputs and the Chromium commit, which supplies the npm lock. The inputs job uses the shared per-download cache for eligible third-party URLs, so an unchanged dependency can be reused across bundle revisions and branches. Build jobs pull the two source archives by OCI digest and verify their contents against the locks before extraction. Each runner downloads the rolling SDK, system stubs and NDK Release assets directly as needed, verifies their digests, and applies the patches from its own checkout.
+The inputs job fills the private GHCR source caches on a miss, including when both build plans are reused. The Chromium source cache is tagged by Chromium commit. The build-input bundle is keyed by its immutable inputs and the Chromium commit, which supplies the npm lock. The inputs job uses the shared per-download cache for eligible third-party URLs, so an unchanged dependency can be reused across bundle revisions and branches. Build jobs pull the two source archives by OCI digest and verify their contents against the locks before extraction. Each runner downloads SDK Platform, Build Tools, system stubs and NDK from their pinned releases as needed, verifies their digests, and applies the patches from its own checkout.
 
 Find the x86_64 candidate and its license material in `apk.tar.zst` and the ARM64 candidate in `apk-arm64-v8a.tar.zst` in the branch's draft Release. APK verification runs after the upload and also runs when an APK is reused.
 
 After all selected APKs pass verification on `main`, one job publishes their `aosstudio-webview-<abi>.tar.zst` archives to the `latest` Nightly prerelease. Each archive contains the APK, NOTICE and SPDX inventory. A single-ABI run updates only its own Nightly asset.
+
+## Publish a versioned release
+
+Run **Release** on `main` with a positive `build_revision`, starting at `1`. The workflow reads the Chromium version from the [input lock](../locks/inputs.json). It checks the NOTICE and SPDX inventory and verifies the APK version, package, target SDK, ABI, alignment and signing certificate for both Android targets. If a single-ABI build left the other package on an older version, update that package in Nightly first.
+
+Release copies both verified archives to `v<chromium-version>-<build_revision>` without recompiling Chromium. It shares a publication queue with Nightly. Repeating the same release skips identical files. Use a new revision for changed packages.
 
 ## Stage boundaries
 

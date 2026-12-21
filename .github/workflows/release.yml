@@ -1,0 +1,79 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_revision:
+        description: AOSStudio build revision for the locked Chromium version
+        required: true
+        type: string
+        default: '1'
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    concurrency:
+      group: nightly-release
+    steps:
+      - name: Validate release revision
+        env:
+          BUILD_REVISION: ${{ inputs.build_revision }}
+        run: '[[ "$BUILD_REVISION" =~ ^[1-9][0-9]*$ ]]'
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+
+      - name: Prepare locked APK verification tools
+        env:
+          PYTHONPATH: build-common/python
+        run: python3 scripts/hosted.py verify-setup apk
+
+      - name: Verify both Nightly packages against the Chromium lock
+        id: metadata
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -er '.chromium.version' locks/inputs.json)
+          export JAVA_HOME="$PWD/out/inputs/jdk"
+          assets=()
+          for abi in x86_64 arm64-v8a; do
+            name="aosstudio-webview-$abi.tar.zst"
+            gh release download latest --pattern "$name" --dir "$RUNNER_TEMP"
+            archive="$RUNNER_TEMP/$name"
+            tree="$RUNNER_TEMP/$abi"
+            mkdir "$tree"
+            tar --zstd -xf "$archive" -C "$tree" apks/NOTICE apks/SystemWebView64.spdx.json apks/SystemWebView64.apk
+            grep -q '[^[:space:]]' "$tree/apks/NOTICE"
+            jq -e '
+              (.spdxVersion | startswith("SPDX-")) and
+              any(.packages[]; .name == "Chromium") and
+              (([.packages[].licenseConcluded | select(startswith("LicenseRef-"))] -
+                [.hasExtractedLicensingInfos[] | select(.extractedText | test("\\S")) | .licenseId]) == [])
+            ' "$tree/apks/SystemWebView64.spdx.json"
+            python3 scripts/verify.py --sdk out/inputs/sdk --abi "$abi" --apk "$tree/apks/SystemWebView64.apk"
+            assets+=("$name")
+          done
+          printf '%s\n' 'assets<<EOF' "${assets[@]}" EOF >> "$GITHUB_OUTPUT"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Publish versioned release
+        uses: aosstudio/build-common/actions/publish-versioned@d0fc4e88eeca2369bfb763ca95436d5e2121fc2c
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          version: ${{ steps.metadata.outputs.version }}
+          build_revision: ${{ inputs.build_revision }}
+          assets: ${{ steps.metadata.outputs.assets }}
+          notes: >-
+            [Chromium source lock](https://github.com/${{ github.repository }}/blob/v${{ steps.metadata.outputs.version }}-${{ inputs.build_revision }}/locks/inputs.json)
+            · [Dependency sources](https://github.com/${{ github.repository }}/blob/v${{ steps.metadata.outputs.version }}-${{ inputs.build_revision }}/locks/dependencies.json)
+            · [Build instructions](https://github.com/${{ github.repository }}/blob/v${{ steps.metadata.outputs.version }}-${{ inputs.build_revision }}/docs/build.md)

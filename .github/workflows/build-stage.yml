@@ -138,7 +138,7 @@ jobs:
 
       - name: Publish Nightly release
         if: inputs.stage == 'publish'
-        uses: aosstudio/build-common/actions/publish-nightly@ab761ec845b8f3f53558e25462e55ee77c2f4505
+        uses: aosstudio/build-common/actions/publish-nightly@d0fc4e88eeca2369bfb763ca95436d5e2121fc2c
         env:
           GH_TOKEN: ${{ github.token }}
         with:
