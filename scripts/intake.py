@@ -190,30 +190,15 @@ def stage_node(source: Path, cache: Path, allowed: list[str]) -> None:
 
 
 def install_sdk(output: Path, cache: Path, lock: dict[str, str]) -> None:
-    version, tools_version = lock["platform"], lock["build_tools"]
-    platform = f"feed/aosstudio-sdk-platform-{version}.zip"
-    tools = f"feed/aosstudio-build-tools-{tools_version}-x86_64-linux-gnu.zip"
-    bundle = fetch(cache, lock["url"], lock["sha256"])
+    platform = fetch(cache, lock["platform_url"], lock["platform_sha256"])
+    tools = fetch(cache, lock["build_tools_url"], lock["build_tools_sha256"])
+    sdk = output / "sdk"
+    extract_zip(platform, sdk / "platforms")
     with TemporaryDirectory(dir=output.parent) as scratch:
         temp = Path(scratch)
-        subprocess.run(
-            [
-                "tar",
-                "--extract",
-                "--file",
-                bundle,
-                "--directory",
-                temp,
-                platform,
-                tools,
-            ],
-            check=True,
-        )
-        sdk = output / "sdk"
-        extract_zip(temp / platform, sdk / "platforms")
-        extract_zip(temp / tools, temp)
+        extract_zip(tools, temp)
         (sdk / "build-tools").mkdir()
-        (temp / "build-tools").rename(sdk / "build-tools" / tools_version)
+        (temp / "build-tools").rename(sdk / "build-tools" / lock["build_tools"])
 
 
 def install_ndk(output: Path, cache: Path, lock: dict[str, str]) -> Path:

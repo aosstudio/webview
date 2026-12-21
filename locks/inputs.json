@@ -34,17 +34,19 @@
   "sdk": {
     "platform": "37.0",
     "build_tools": "36.0.0",
-    "url": "https://github.com/aosstudio/sdk/releases/download/latest/aosstudio-sdk-37.0-x86_64-linux-gnu.tar.gz",
-    "sha256": "b878324509bd26173bdd593b2160d429a694d77128b29dabcdbaff6d1e4e89a6"
+    "platform_url": "https://github.com/aosstudio/sdk-platform/releases/download/v37.0-1/aosstudio-sdk-platform-37.0.zip",
+    "platform_sha256": "b60e928a09126c9ebe9b3937c3e40a3b5b4d5f20d1d8cdef3e15bee8a58925a7",
+    "build_tools_url": "https://github.com/aosstudio/build-tools/releases/download/v36.0.0-1/aosstudio-build-tools-36.0.0-x86_64-linux-gnu.zip",
+    "build_tools_sha256": "4d3083812cb4ef3ad87fc28e2c4d3fd2ee0dff3dcaf59faf3e2cc67050a7633a"
   },
   "system_stubs": {
-    "url": "https://github.com/aosstudio/sdk-platform/releases/download/latest/aosstudio-system-stubs-37.0.jar",
-    "sha256": "d20ed1513bd483768476624502b0c13ef298afedb72bf672ea8ae5c01385cbf6"
+    "url": "https://github.com/aosstudio/sdk-platform/releases/download/v37.0-1/aosstudio-system-stubs-37.0.jar",
+    "sha256": "22b47f8c1f21ab36048aa6c7377f31471ab6cbb9357e88115a47e84f3b48e56f"
   },
   "ndk": {
     "version": "28.2.13676358",
-    "url": "https://github.com/aosstudio/ndk/releases/download/latest/aosstudio-ndk-28.2.13676358-x86_64-linux-gnu.zip",
-    "sha256": "b43589b4d9937fe3b425f585865948fca50ec0248d80080b43919f00de1ca61d",
+    "url": "https://github.com/aosstudio/ndk/releases/download/v28.2.13676358-1/aosstudio-ndk-28.2.13676358-x86_64-linux-gnu.zip",
+    "sha256": "f4b1e3ff4e22dc49e1b139a7399ffaf4e6b5a3b22deb490828eb30a47e210d67",
     "media_header_url": "https://raw.githubusercontent.com/LineageOS/android_frameworks_av/1c5914737a1a89d0c5b3e52e8289019eab3f8cbf/media/ndk/include/media/NdkMediaCodecInfo.h",
     "media_header_sha256": "cde27c6425c4cd2299d50e8fe6414662704ce74430e986705ec283683b28bcd3"
   },
